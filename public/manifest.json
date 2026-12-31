@@ -1,0 +1,9 @@
+{
+  "name": "Earth Explorer",
+  "short_name": "Earth Explorer",
+  "description": "Real-time 3D flight paths and satellite constellation tracker with orbital calculations.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0f14",
+  "theme_color": "#6366f1"
+}

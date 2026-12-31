@@ -283,15 +283,16 @@ const atmosphereFragmentShader = `
   uniform vec3 uSunDirection;
   void main() {
     vec3 viewDir = normalize(-vPosition);
-    float fresnel = 1.0 - dot(viewDir, vNormal);
-    fresnel = pow(fresnel, 3.0);
-    float sunDot = max(0.0, dot(vNormal, uSunDirection));
-    float backScatter = pow(max(0.0, dot(viewDir, uSunDirection)), 8.0) * 0.3;
-    vec3 dayColor = vec3(0.4, 0.7, 1.0);
-    vec3 twilightColor = vec3(1.0, 0.4, 0.2);
-    vec3 color = mix(twilightColor, dayColor, clamp(sunDot * 2.0, 0.0, 1.0));
-    float alpha = fresnel * (0.4 + sunDot * 0.3 + backScatter);
-    gl_FragColor = vec4(color, alpha * 0.7);
+    float rim = pow(clamp(1.0 - abs(dot(viewDir, vNormal)), 0.0, 1.0), 3.8);
+    float sunDot = dot(normalize(vNormal), normalize(uSunDirection));
+    float dayMask = smoothstep(-0.25, 0.35, sunDot);
+    float terminator = exp(-pow(sunDot * 4.5, 2.0));
+    vec3 dayColor = vec3(0.28, 0.62, 1.0);
+    vec3 twilightColor = vec3(0.95, 0.42, 0.18);
+    vec3 nightColor = vec3(0.06, 0.14, 0.32);
+    vec3 color = mix(nightColor, dayColor, dayMask) + twilightColor * terminator * 0.35;
+    float alpha = rim * (0.18 + dayMask * 0.55 + terminator * 0.15);
+    gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.85));
   }
 `;
 
@@ -1976,6 +1977,124 @@ function WindParticles() {
 }
 
 /* ================================================================
+   LIVE USGS EARTHQUAKES & NASA EONET NATURAL EVENTS LAYER
+   ================================================================ */
+interface LiveHazard {
+  id: string;
+  kind: 'quake' | 'eonet';
+  title: string;
+  lat: number;
+  lon: number;
+  mag: number;
+}
+
+function LiveEventsLayer() {
+  const [hazards, setHazards] = useState<LiveHazard[]>([]);
+  const [selected, setSelected] = useState<LiveHazard | null>(null);
+  const groupRef = useRef<THREE.Group>(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const items: LiveHazard[] = [];
+      try {
+        const res = await fetch('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson');
+        if (res.ok) {
+          const data = await res.json();
+          for (const f of (data.features || []).slice(0, 35)) {
+            const [lon, lat] = f.geometry?.coordinates || [];
+            if (Number.isFinite(lat) && Number.isFinite(lon)) {
+              items.push({
+                id: `eq-${f.id}`,
+                kind: 'quake',
+                title: `M${(f.properties?.mag ?? 0).toFixed(1)} · ${f.properties?.place || 'Earthquake'}`,
+                lat, lon,
+                mag: Math.max(2.5, Number(f.properties?.mag) || 3),
+              });
+            }
+          }
+        }
+      } catch {}
+      try {
+        const res = await fetch('https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=20');
+        if (res.ok) {
+          const data = await res.json();
+          for (const ev of (data.events || [])) {
+            const geom = ev.geometry?.[ev.geometry.length - 1];
+            const coords = geom?.coordinates;
+            if (Array.isArray(coords) && coords.length >= 2 && Number.isFinite(coords[0]) && Number.isFinite(coords[1])) {
+              items.push({
+                id: `eo-${ev.id}`,
+                kind: 'eonet',
+                title: `${ev.categories?.[0]?.title || 'Event'} · ${ev.title}`,
+                lat: coords[1], lon: coords[0],
+                mag: 4.2,
+              });
+            }
+          }
+        }
+      } catch {}
+      if (active) setHazards(items);
+    };
+    load();
+    return () => { active = false; };
+  }, []);
+
+  useFrame(({ clock }) => {
+    if (!groupRef.current) return;
+    const s = 1 + Math.sin(clock.getElapsedTime() * 3.2) * 0.22;
+    groupRef.current.children.forEach((child) => {
+      if (child.userData.pulse) child.scale.set(s, s, 1);
+    });
+  });
+
+  return (
+    <group ref={groupRef}>
+      {hazards.map((h) => {
+        const pos = latLonToVec3(h.lat, h.lon, EARTH_RADIUS + 0.04);
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(pos[0], pos[1], pos[2]).normalize());
+        const r = Math.min(0.28, 0.05 + (h.mag - 2) * 0.035);
+        const color = h.kind === 'quake' ? '#f59e0b' : '#ef4444';
+        return (
+          <mesh
+            key={h.id}
+            position={pos}
+            quaternion={q}
+            userData={{ pulse: true }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelected(h);
+              try {
+                const cur = Number(localStorage.getItem('qu_earth_xp') || 0);
+                localStorage.setItem('qu_earth_xp', String(cur + 15));
+              } catch {}
+            }}
+          >
+            <ringGeometry args={[r * 0.55, r, 24]} />
+            <meshBasicMaterial color={color} side={THREE.DoubleSide} transparent opacity={0.85} depthWrite={false} />
+          </mesh>
+        );
+      })}
+      {selected && (
+        <Html position={latLonToVec3(selected.lat, selected.lon, EARTH_RADIUS + 0.35)} center>
+          <div style={{
+            background: 'rgba(11,13,20,0.92)', border: '1px solid rgba(139,92,246,0.5)',
+            color: '#f8fafc', padding: '6px 10px', borderRadius: 8, fontSize: 11,
+            whiteSpace: 'nowrap', pointerEvents: 'auto', fontFamily: 'monospace'
+          }}>
+            <div><strong>{selected.title}</strong></div>
+            <div style={{ color: '#94a3b8', marginTop: 2 }}>
+              {selected.lat.toFixed(2)}°, {selected.lon.toFixed(2)}° · +15 XP
+              <button onClick={() => setSelected(null)} style={{ marginLeft: 8, color: '#c4b5fd', background: 'none', border: 'none', cursor: 'pointer' }}>×</button>
+            </div>
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+/* ================================================================
    SCENE COMPOSITION
    ================================================================ */
 function Scene() {
@@ -1989,6 +2108,7 @@ function Scene() {
       <group rotation={[0, -Math.PI / 2, 0.41]}>
         <Earth sunRef={sunRef} />
         <AuroraRings />
+        <LiveEventsLayer />
         <WeatherLayerMesh />
         <WindParticles />
         <LightningBolt />
