@@ -324,48 +324,46 @@ const earthFragmentShader = `
   void main() {
     vec3 normal = normalize(vNormal);
     float sunDot = dot(normal, normalize(uSunDirection));
-    float dayFactor = smoothstep(-0.15, 0.2, sunDot);
+    float dayFactor = smoothstep(-0.12, 0.12, sunDot);
     vec4 dayTex = texture2D(uDayMap, vUv);
     vec4 nightTex = texture2D(uNightMap, vUv);
     
     // Detect water (blue dominance in Blue Marble texture)
-    float isWater = smoothstep(0.08, 0.5, dayTex.b - dayTex.r);
+    float isWater = smoothstep(0.08, 0.45, dayTex.b - dayTex.r);
     
     // Procedural wave perturbation for specular reflection
-    float waveVal = sin(vWorldPosition.x * 25.0 + uTime * 2.2) * cos(vWorldPosition.y * 25.0 + uTime * 1.6) * 0.02 * isWater;
+    float waveVal = sin(vWorldPosition.x * 28.0 + uTime * 2.2) * cos(vWorldPosition.y * 28.0 + uTime * 1.6) * 0.018 * isWater;
     vec3 waveNormal = normalize(normal + vec3(waveVal, 0.0, waveVal));
     
     // Projected cloud shadow offset
     vec2 shadowUv = vUv - normalize(uSunDirection).xy * 0.005;
     vec4 cloudTex = texture2D(uCloudMap, shadowUv);
-    float cloudShadow = 1.0 - (cloudTex.a * 0.45);
+    float cloudShadow = 1.0 - (cloudTex.a * 0.42);
     
-    // Enhance day side with boosted diffuse lighting & shadows
+    // Enhance day side with natural diffuse lighting & shadows
     float diffuse = max(0.0, sunDot);
-    vec3 dayColor = dayTex.rgb * (1.0 + diffuse * 0.6) * 1.5 * cloudShadow;
+    vec3 dayColor = dayTex.rgb * (0.95 + diffuse * 0.72) * 1.38 * cloudShadow;
     
-    // Specular ocean reflection
+    // Specular ocean reflection (sun glint)
     vec3 viewDir = normalize(cameraPosition - vWorldPosition);
     vec3 reflectDir = reflect(-normalize(uSunDirection), waveNormal);
-    float spec = pow(max(0.0, dot(viewDir, reflectDir)), 32.0);
-    vec3 specularColor = vec3(0.75, 0.88, 1.0) * spec * isWater * dayFactor;
+    float spec = pow(max(0.0, dot(viewDir, reflectDir)), 42.0);
+    vec3 specularColor = vec3(0.85, 0.94, 1.0) * spec * 1.25 * isWater * dayFactor;
     dayColor += specularColor;
     
-    // Night lights glow
-    vec3 nightLights = nightTex.rgb * 1.8;
+    // Crisp golden Night City Lights on dark hemisphere
+    vec3 nightLights = nightTex.rgb * vec3(1.15, 0.88, 0.52) * 2.35;
     
-    // Boosted ambient night geography using raw day texture
-    vec3 nightAmbient = dayTex.rgb * vec3(0.6, 0.68, 0.85) * 1.6;
+    // Subtle dark-side geography readability without washing out night lights
+    vec3 nightAmbient = dayTex.rgb * vec3(0.18, 0.24, 0.42) * 0.85;
     vec3 nightSide = nightLights + nightAmbient;
     
     vec4 finalColor = mix(vec4(nightSide, 1.0), vec4(dayColor, 1.0), dayFactor);
     
-    // Add subtle blue tint and soft red-orange twilight band to terminator
-    float terminator = 1.0 - abs(sunDot);
-    float blueTerminator = pow(terminator, 8.0);
-    float orangeTwilight = pow(terminator, 4.0) * (1.0 - dayFactor);
-    finalColor.rgb += vec3(0.1, 0.15, 0.3) * blueTerminator;
-    finalColor.rgb += vec3(0.9, 0.35, 0.12) * orangeTwilight * 0.45;
+    // Tight twilight scattering band along the terminator
+    float band = exp(-pow(sunDot * 6.5, 2.0));
+    finalColor.rgb += vec3(0.92, 0.36, 0.14) * band * 0.28;
+    finalColor.rgb += vec3(0.14, 0.28, 0.62) * band * 0.16;
     
     gl_FragColor = finalColor;
   }
@@ -2095,6 +2093,25 @@ function LiveEventsLayer() {
 }
 
 /* ================================================================
+   GREAT-CIRCLE DISTANCE MEASURER ARC (London <-> Tokyo / User Clicks)
+   ================================================================ */
+function GreatCircleDemoArc() {
+  const lineObj = useMemo(() => {
+    const start = latLonToVec3(51.5074, -0.1278, EARTH_RADIUS + 0.03); // London
+    const end = latLonToVec3(35.6762, 139.6503, EARTH_RADIUS + 0.03);  // Tokyo
+    const v1 = new THREE.Vector3(start[0], start[1], start[2]);
+    const v2 = new THREE.Vector3(end[0], end[1], end[2]);
+    const mid = v1.clone().add(v2).normalize().multiplyScalar(EARTH_RADIUS + 1.15);
+    const curve = new THREE.CatmullRomCurve3([v1, mid, v2]);
+    const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(64));
+    const mat = new THREE.LineBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.72 });
+    return new THREE.Line(geo, mat);
+  }, []);
+
+  return <primitive object={lineObj} />;
+}
+
+/* ================================================================
    SCENE COMPOSITION
    ================================================================ */
 function Scene() {
@@ -2109,6 +2126,7 @@ function Scene() {
         <Earth sunRef={sunRef} />
         <AuroraRings />
         <LiveEventsLayer />
+        <GreatCircleDemoArc />
         <WeatherLayerMesh />
         <WindParticles />
         <LightningBolt />
