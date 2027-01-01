@@ -460,7 +460,20 @@ function Earth({ sunRef }: { sunRef: React.RefObject<THREE.DirectionalLight> }) 
   return (
     <group>
       {/* Earth */}
-      <mesh ref={meshRef}>
+      <mesh
+        ref={meshRef}
+        onClick={(e) => {
+          const st = useAppStore.getState();
+          if (!st.measureMode) return;
+          e.stopPropagation();
+          const local = e.object.worldToLocal(e.point.clone()).normalize();
+          const lat = 90 - Math.acos(Math.max(-1, Math.min(1, local.y))) * (180 / Math.PI);
+          let lon = (Math.atan2(local.z, -local.x) * (180 / Math.PI)) - 180;
+          if (lon < -180) lon += 360;
+          if (lon > 180) lon -= 360;
+          st.addMeasurePoint({ lat, lon });
+        }}
+      >
         <sphereGeometry args={[EARTH_RADIUS, 128, 64]} />
         <shaderMaterial
           vertexShader={earthVertexShader}
@@ -1801,6 +1814,7 @@ function CameraController() {
   const controlsRef = useRef<any>(null);
   const { camera } = useThree();
   const viewTarget = useAppStore(s => s.viewTarget);
+  const followEntity = useAppStore(s => s.followEntity);
   const satellites = useSatelliteStore(s => s.satellites);
   const aircraft = useFlightStore(s => s.aircraft);
 
@@ -1811,6 +1825,43 @@ function CameraController() {
 
   const lastTargetIdRef = useRef<string | null>(null);
   const animFrameRef = useRef<number | null>(null);
+
+  useFrame((_, delta) => {
+    if (!followEntity || !controlsRef.current) return;
+    let lat = 0, lon = 0, radius = EARTH_RADIUS * 1.45, heading = 0;
+    if (followEntity.type === 'aircraft') {
+      const ac = aircraftRef.current.find(a => a.id === followEntity.id);
+      if (!ac) return;
+      lat = ac.latitude; lon = ac.longitude; heading = ac.heading;
+      radius = EARTH_RADIUS + 0.08;
+    } else {
+      const sat = satellitesRef.current.find(s => s.id === followEntity.id);
+      if (!sat) return;
+      lat = sat.latitude; lon = sat.longitude;
+      radius = Math.min(EARTH_RADIUS + (sat.altitude / 6371) * EARTH_RADIUS * 0.6, EARTH_RADIUS * 2.5);
+    }
+    const localPos = new THREE.Vector3(...latLonToVec3(lat, lon, radius));
+    const earthEuler = new THREE.Euler(0, -Math.PI / 2, 0.41);
+    const entityWorld = localPos.clone().applyEuler(earthEuler);
+    const normal = entityWorld.clone().normalize();
+    const alpha = Math.min(1, delta * 3.5);
+    if (followEntity.pov) {
+      const hRad = heading * (Math.PI / 180);
+      const aheadLocal = new THREE.Vector3(...latLonToVec3(
+        Math.max(-85, Math.min(85, lat + Math.cos(hRad) * 6)),
+        lon + Math.sin(hRad) * 6,
+        radius
+      )).applyEuler(earthEuler);
+      const camDesired = entityWorld.clone().add(normal.clone().multiplyScalar(0.35));
+      camera.position.lerp(camDesired, alpha);
+      controlsRef.current.target.lerp(aheadLocal, alpha);
+    } else {
+      const camDesired = entityWorld.clone().add(normal.clone().multiplyScalar(2.4));
+      camera.position.lerp(camDesired, alpha);
+      controlsRef.current.target.lerp(entityWorld, alpha);
+    }
+    controlsRef.current.update();
+  });
 
   useEffect(() => {
     if (!viewTarget) {
@@ -2093,22 +2144,79 @@ function LiveEventsLayer() {
 }
 
 /* ================================================================
-   GREAT-CIRCLE DISTANCE MEASURER ARC (London <-> Tokyo / User Clicks)
+   GREAT-CIRCLE DISTANCE MEASURER ARC (Interactive 2-Click + Demo)
    ================================================================ */
-function GreatCircleDemoArc() {
+function GreatCircleMeasurer() {
+  const measurePoints = useAppStore(s => s.measurePoints);
+  const p1 = measurePoints[0] || { lat: 51.5074, lon: -0.1278 };
+  const p2 = measurePoints[1] || (measurePoints.length === 0 ? { lat: 35.6762, lon: 139.6503 } : null);
+  const isCustom = measurePoints.length === 2;
+
   const lineObj = useMemo(() => {
-    const start = latLonToVec3(51.5074, -0.1278, EARTH_RADIUS + 0.03); // London
-    const end = latLonToVec3(35.6762, 139.6503, EARTH_RADIUS + 0.03);  // Tokyo
+    if (!p2) return null;
+    const start = latLonToVec3(p1.lat, p1.lon, EARTH_RADIUS + 0.03);
+    const end = latLonToVec3(p2.lat, p2.lon, EARTH_RADIUS + 0.03);
     const v1 = new THREE.Vector3(start[0], start[1], start[2]);
     const v2 = new THREE.Vector3(end[0], end[1], end[2]);
-    const mid = v1.clone().add(v2).normalize().multiplyScalar(EARTH_RADIUS + 1.15);
+    const dist = v1.distanceTo(v2);
+    const mid = v1.clone().add(v2).normalize().multiplyScalar(EARTH_RADIUS + Math.max(0.4, dist * 0.19));
     const curve = new THREE.CatmullRomCurve3([v1, mid, v2]);
-    const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(64));
-    const mat = new THREE.LineBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.72 });
+    const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(72));
+    const mat = new THREE.LineBasicMaterial({ color: isCustom ? '#fbbf24' : '#22d3ee', transparent: true, opacity: isCustom ? 0.95 : 0.6 });
     return new THREE.Line(geo, mat);
-  }, []);
+  }, [p1.lat, p1.lon, p2?.lat, p2?.lon, isCustom]);
 
-  return <primitive object={lineObj} />;
+  return (
+    <group>
+      {lineObj && <primitive object={lineObj} />}
+      {measurePoints.map((pt, i) => (
+        <mesh key={`${i}-${pt.lat.toFixed(2)}`} position={latLonToVec3(pt.lat, pt.lon, EARTH_RADIUS + 0.06)}>
+          <sphereGeometry args={[0.1, 16, 16]} />
+          <meshBasicMaterial color={i === 0 ? '#22d3ee' : '#fbbf24'} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/* ================================================================
+   SUBSOLAR POINT & DAYLIGHT HEMISPHERE MARKER
+   ================================================================ */
+function SubsolarPointMarker() {
+  const showSubsolar = useAppStore(s => s.showSubsolar);
+  const simulatedTime = useAppStore(s => s.simulatedTime);
+  if (!showSubsolar) return null;
+  const sun = getSunPosition(new Date(simulatedTime * 1000));
+  const pos = latLonToVec3(sun.lat, sun.lon, EARTH_RADIUS + 0.09);
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(pos[0], pos[1], pos[2]).normalize()
+  );
+  return (
+    <group>
+      <mesh position={pos}>
+        <sphereGeometry args={[0.14, 16, 16]} />
+        <meshBasicMaterial color="#fde047" />
+      </mesh>
+      <mesh position={pos} quaternion={q}>
+        <ringGeometry args={[0.22, 0.34, 32]} />
+        <meshBasicMaterial color="#f59e0b" side={THREE.DoubleSide} transparent opacity={0.8} depthWrite={false} />
+      </mesh>
+      <mesh position={latLonToVec3(sun.lat, sun.lon, EARTH_RADIUS + 0.02)} quaternion={q}>
+        <ringGeometry args={[0.55, 4.4, 48]} />
+        <meshBasicMaterial color="#fde047" side={THREE.DoubleSide} transparent opacity={0.07} depthWrite={false} />
+      </mesh>
+      <Html position={latLonToVec3(sun.lat, sun.lon, EARTH_RADIUS + 0.45)} center>
+        <div style={{
+          background: 'rgba(11,13,20,0.9)', border: '1px solid rgba(251,191,36,0.6)',
+          color: '#fde047', padding: '3px 8px', borderRadius: 6, fontSize: 10,
+          whiteSpace: 'nowrap', fontFamily: 'monospace', pointerEvents: 'none'
+        }}>
+          SUBSOLAR {sun.lat.toFixed(1)}°, {sun.lon.toFixed(1)}°
+        </div>
+      </Html>
+    </group>
+  );
 }
 
 /* ================================================================
@@ -2126,7 +2234,8 @@ function Scene() {
         <Earth sunRef={sunRef} />
         <AuroraRings />
         <LiveEventsLayer />
-        <GreatCircleDemoArc />
+        <GreatCircleMeasurer />
+        <SubsolarPointMarker />
         <WeatherLayerMesh />
         <WindParticles />
         <LightningBolt />

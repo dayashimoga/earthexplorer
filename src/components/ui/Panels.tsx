@@ -77,6 +77,28 @@ export function HUD() {
   const userXP = useUserStore(s => s.xp);
   const userLevel = useUserStore(s => s.level);
   const streak = useUserStore(s => s.streak);
+  const measureMode = useAppStore(s => s.measureMode);
+  const setMeasureMode = useAppStore(s => s.setMeasureMode);
+  const measurePoints = useAppStore(s => s.measurePoints);
+  const clearMeasurePoints = useAppStore(s => s.clearMeasurePoints);
+  const showSubsolar = useAppStore(s => s.showSubsolar);
+  const toggleLayer = useAppStore(s => s.toggleLayer);
+  const followEntity = useAppStore(s => s.followEntity);
+  const setFollowEntity = useAppStore(s => s.setFollowEntity);
+
+  const measureInfo = useMemo(() => {
+    if (measurePoints.length < 2) return null;
+    const [a, b] = measurePoints;
+    const R = 6371;
+    const dLat = (b.lat - a.lat) * Math.PI / 180;
+    const dLon = (b.lon - a.lon) * Math.PI / 180;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+    const km = Math.round(R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s)));
+    const mi = Math.round(km * 0.621371);
+    const hrs = Math.floor(km / 900);
+    const mins = Math.round(((km / 900) - hrs) * 60);
+    return { km, mi, dur: `${hrs}h ${mins}m` };
+  }, [measurePoints]);
 
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
 
@@ -178,7 +200,62 @@ export function HUD() {
         <div className="hud-badge" style={{ color: '#00d4ff' }}>
           <span style={{ fontSize: 11 }}>XP</span> {userXP.toLocaleString()}
         </div>
+        <button
+          onClick={() => setMeasureMode(!measureMode)}
+          className="hud-badge"
+          style={{
+            cursor: 'pointer',
+            color: measureMode ? '#fde047' : '#cbd5e1',
+            border: `1px solid ${measureMode ? 'rgba(253,224,71,0.6)' : 'rgba(255,255,255,0.12)'}`,
+            background: measureMode ? 'rgba(253,224,71,0.14)' : 'rgba(15,23,42,0.72)'
+          }}
+          title="Click two globe points to measure Great-Circle distance"
+        >
+          Measure{measureMode ? (measurePoints.length === 1 ? ' (1/2)' : ' (ON)') : ''}
+        </button>
+        <button
+          onClick={() => toggleLayer('showSubsolar')}
+          className="hud-badge"
+          style={{
+            cursor: 'pointer',
+            color: showSubsolar ? '#f59e0b' : '#cbd5e1',
+            border: `1px solid ${showSubsolar ? 'rgba(245,158,11,0.6)' : 'rgba(255,255,255,0.12)'}`,
+            background: showSubsolar ? 'rgba(245,158,11,0.14)' : 'rgba(15,23,42,0.72)'
+          }}
+          title="Toggle Subsolar Point & Daylight Zone"
+        >
+          Subsolar
+        </button>
+        {followEntity && (
+          <button
+            onClick={() => setFollowEntity(null)}
+            className="hud-badge"
+            style={{ cursor: 'pointer', color: '#f87171', border: '1px solid rgba(248,113,113,0.55)', background: 'rgba(239,68,68,0.16)' }}
+          >
+            Unlock Cam ×
+          </button>
+        )}
       </div>
+      {measureMode && (
+        <div style={{
+          position: 'fixed', top: 68, left: '50%', transform: 'translateX(-50%)', zIndex: 90,
+          background: 'rgba(11,13,20,0.92)', border: '1px solid rgba(251,191,36,0.45)',
+          color: '#f8fafc', padding: '7px 14px', borderRadius: 10, fontSize: 12,
+          fontFamily: 'JetBrains Mono, monospace', display: 'flex', alignItems: 'center', gap: 10
+        }}>
+          {measureInfo ? (
+            <>
+              <span style={{ color: '#fbbf24' }}>{measureInfo.km.toLocaleString()} km ({measureInfo.mi.toLocaleString()} mi)</span>
+              <span style={{ color: '#94a3b8' }}>Est. Flight: {measureInfo.dur}</span>
+              <button onClick={clearMeasurePoints} style={{ color: '#38bdf8', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>Clear</button>
+            </>
+          ) : (
+            <span style={{ color: '#cbd5e1' }}>
+              {measurePoints.length === 0 ? 'Click Point A on the globe...' : 'Click Point B on the globe...'}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -436,6 +513,16 @@ function FlightPanel() {
           onClick={() => setViewTarget({ lat: selectedAircraft.latitude, lon: selectedAircraft.longitude, entityId: selectedAircraft.id, entityType: 'aircraft' })}>
           🎯 Track on Globe
         </button>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button className="btn-secondary" style={{ flex: 1 }}
+            onClick={() => useAppStore.getState().setFollowEntity({ id: selectedAircraft.id, type: 'aircraft', pov: false })}>
+            Follow Cam
+          </button>
+          <button className="btn-secondary" style={{ flex: 1 }}
+            onClick={() => useAppStore.getState().setFollowEntity({ id: selectedAircraft.id, type: 'aircraft', pov: true })}>
+            Cockpit POV
+          </button>
+        </div>
       </div>
     );
   }
@@ -645,6 +732,16 @@ function SatellitePanel() {
           onClick={() => setViewTarget({ lat: selectedSat.latitude, lon: selectedSat.longitude, entityId: selectedSat.id, entityType: 'satellite' })}>
           🎯 Track on Globe
         </button>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button className="btn-secondary" style={{ flex: 1 }}
+            onClick={() => useAppStore.getState().setFollowEntity({ id: selectedSat.id, type: 'satellite', pov: false })}>
+            Follow Cam
+          </button>
+          <button className="btn-secondary" style={{ flex: 1 }}
+            onClick={() => useAppStore.getState().setFollowEntity({ id: selectedSat.id, type: 'satellite', pov: true })}>
+            Orbit POV
+          </button>
+        </div>
       </div>
     );
   }

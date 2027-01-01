@@ -25,6 +25,10 @@ interface AppState {
   showAuroras: boolean;
   showHeatmap: boolean;
   showWindVectors: boolean;
+  showSubsolar: boolean;
+  measureMode: boolean;
+  measurePoints: Array<{ lat: number; lon: number }>;
+  followEntity: { id: string; type: 'aircraft' | 'satellite'; pov: boolean } | null;
   weatherLayerMode: WeatherLayerMode;
   timeScale: number;
   searchQuery: string;
@@ -45,6 +49,10 @@ interface AppState {
   setSearchQuery: (q: string) => void;
   setTimeScale: (s: number) => void;
   setIsPaused: (v: boolean) => void;
+  setMeasureMode: (v: boolean) => void;
+  addMeasurePoint: (pt: { lat: number; lon: number }) => void;
+  clearMeasurePoints: () => void;
+  setFollowEntity: (f: { id: string; type: 'aircraft' | 'satellite'; pov: boolean } | null) => void;
   simulatedTime: number;
   incrementSimulatedTime: (delta: number) => void;
 }
@@ -59,6 +67,10 @@ export const useAppStore = create<AppState>((set) => ({
   showLabels: true, showOrbits: true, showWeather: true,
   showFlights: true, showSatellites: true, showStarlink: false, showISS: true,
   showAuroras: true, showHeatmap: false, showWindVectors: true,
+  showSubsolar: false,
+  measureMode: false,
+  measurePoints: [],
+  followEntity: null,
   weatherLayerMode: 'clouds',
   timeScale: 1, searchQuery: '',
   isPaused: false,
@@ -78,6 +90,10 @@ export const useAppStore = create<AppState>((set) => ({
   setSearchQuery: (q) => set({ searchQuery: q }),
   setTimeScale: (s) => set({ timeScale: s }),
   setIsPaused: (v) => set({ isPaused: v }),
+  setMeasureMode: (v) => set((s) => ({ measureMode: v, measurePoints: v ? s.measurePoints : [] })),
+  addMeasurePoint: (pt) => set((s) => ({ measurePoints: s.measurePoints.length >= 2 ? [pt] : [...s.measurePoints, pt] })),
+  clearMeasurePoints: () => set({ measurePoints: [] }),
+  setFollowEntity: (f) => set({ followEntity: f }),
   simulatedTime: typeof Date !== 'undefined' ? Date.now() / 1000 : 0,
   incrementSimulatedTime: (delta) => set((s) => ({ simulatedTime: s.simulatedTime + delta })),
 }));
